@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SENAI | Leitor de código de barras</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    *{box-sizing:border-box} body{margin:0;padding:18px;font-family:Arial,sans-serif;background:#f3f6fb;color:#172033}
+    .wrap{max-width:760px;margin:0 auto;background:#fff;border-radius:18px;padding:20px;box-shadow:0 8px 28px #14213d18}
+    h2{margin:0 0 8px;font-size:22px} p{color:#536174;line-height:1.45} #reader{width:100%;min-height:260px;border:0!important;border-radius:12px;overflow:hidden;background:#eef3f8}
+    #reader video{object-fit:cover!important} .status{margin:14px 0;padding:14px;border-radius:10px;background:#eef3f8;line-height:1.4}
+    button{width:100%;border:0;border-radius:10px;padding:15px;margin-top:10px;font-size:16px;font-weight:700;background:#075da8;color:#fff}
+    button.secondary{background:#e8edf4;color:#203047} button:disabled{opacity:.6}
+    .small{font-size:13px;color:#68778b}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h2>Leitor de código de barras</h2>
+  <p>Permita o acesso à câmera e aponte para o código de barras.</p>
+  <div id="reader"></div>
+  <div id="status" class="status">Toque em “Iniciar câmera”.</div>
+  <button id="start" type="button" onclick="iniciar()">Iniciar câmera</button>
+  <button class="secondary" type="button" onclick="fechar()">Fechar leitor</button>
+  <p class="small">Se a câmera não iniciar, confira se outro aplicativo está usando a câmera e tente novamente.</p>
+</div>
+<script>
+const NONCE = <?= JSON.stringify(nonce) ?>;
+const WEB_APP_URL = <?= JSON.stringify(webAppUrl) ?>;
+let leitor=null, ativo=false, enviando=false;
+const statusEl=document.getElementById('status');
+function status(t){statusEl.textContent=t;}
+function erroLegivel(e){
+  const n=e&&e.name||'', m=e&&e.message||String(e||'');
+  if(/NotAllowed|PermissionDenied|SecurityError/i.test(n+' '+m)) return 'O navegador recusou o acesso à câmera. Confira a permissão deste endereço e tente novamente.';
+  if(/NotFound|DevicesNotFound/i.test(n+' '+m)) return 'Nenhuma câmera foi encontrada neste aparelho.';
+  if(/NotReadable|TrackStart/i.test(n+' '+m)) return 'A câmera está ocupada por outro aplicativo. Feche-o e tente novamente.';
+  if(!window.isSecureContext) return 'Esta página não está em contexto seguro (HTTPS). Abra o endereço publicado que termina em /exec.';
+  return 'Não foi possível iniciar a câmera: '+m;
+}
+async function iniciar(){
+  if(ativo||enviando)return;
+  const btn=document.getElementById('start'); btn.disabled=true;
+  try{
+    if(!window.isSecureContext) throw new Error('A página precisa estar em HTTPS.');
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) throw new Error('Este navegador não disponibiliza acesso à câmera.');
+    if(typeof Html5Qrcode==='undefined') throw new Error('A biblioteca do leitor não carregou. Verifique a conexão com a internet.');
+    status('Solicitando acesso à câmera...');
+    leitor=new Html5Qrcode('reader',{verbose:false,useBarCodeDetectorIfSupported:true});
+    const config={fps:12,qrbox:(w,h)=>({width:Math.max(180,Math.floor(Math.min(w*.9,420))),height:Math.max(100,Math.floor(Math.min(h*.45,190)))})};
+    await leitor.start({facingMode:'environment'},config, codigoEncontrado, ()=>{});
+    ativo=true; status('Câmera ativa. Aponte para o código de barras.');
+  }catch(e){console.error('Falha ao iniciar leitor:',e);status(erroLegivel(e));btn.disabled=false;try{if(leitor)await leitor.clear();}catch(_){}leitor=null;}
+}
+async function codigoEncontrado(codigo){
+  if(enviando)return; enviando=true; status('Código identificado. Enviando para o estoque...');
+  try{
+    await parar();
+    google.script.run.withSuccessHandler(()=>{status('Código identificado! Voltando ao estoque...');setTimeout(()=>{window.location.href=WEB_APP_URL+'?scanResult='+encodeURIComponent(NONCE);},350);})
+      .withFailureHandler(e=>{enviando=false;status('Não foi possível enviar o código: '+(e&&e.message||e));})
+      .publicarLeitura(NONCE,String(codigo));
+  }catch(e){enviando=false;status('Erro ao enviar o código: '+(e.message||e));}
+}
+async function parar(){if(leitor){try{if(ativo)await leitor.stop();}catch(_){}try{await leitor.clear();}catch(_){}}ativo=false;leitor=null;}
+async function fechar(){await parar();status('Voltando ao estoque...');window.location.href=WEB_APP_URL;}
+window.addEventListener('pagehide',()=>{try{if(leitor&&ativo)leitor.stop();}catch(_){}});
+</script>
+</body>
+</html>
